@@ -24,9 +24,15 @@ namespace HullBreach.Player
         private int _shots, _swings;
         private float _swingT = 1f;
         private float _downT;
+        private int _hits;
+        private float _hitT = 9f;
         private PlayerHealth _health;
+        private Ragdoll _ragdoll;
 
         public int Suit { get; private set; }
+
+        /// <summary>This player's floppy body, once the crew suit is in.</summary>
+        public Ragdoll Ragdoll => _ragdoll;
 
         private void Awake()
         {
@@ -39,6 +45,7 @@ namespace HullBreach.Player
         public override void Spawned()
         {
             Suit = Mathf.Abs(Object.InputAuthority.PlayerId - 1) % 4;
+            _hits = _health != null ? _health.HitCount : 0; // a late joiner shouldn't flinch at old hits
             var prefab = Resources.Load<GameObject>($"Crew/Crew_{Suit}");
             if (prefab == null)
             {
@@ -51,6 +58,8 @@ namespace HullBreach.Player
             _bodyRoot = go.transform;
             _body = go.GetComponent<CrewBody>();
             _body.SetMode(HasInputAuthority ? CrewBody.Mode.ShadowOnly : CrewBody.Mode.Full);
+            _ragdoll = go.AddComponent<Ragdoll>();
+            _ragdoll.Owner = _health;
 
             // the placeholder capsule
             var capsule = GetComponent<MeshRenderer>();
@@ -60,8 +69,19 @@ namespace HullBreach.Player
             }
 
             _lastPos = transform.position;
+            if (_weapons != null && !HasInputAuthority) _weapons.ShotLanded += OnShotLanded;
             _shots = _weapons != null ? _weapons.ShotCount : 0;
             _swings = _weapons != null ? _weapons.SwingCount : 0;
+        }
+
+        private void OnShotLanded(Vector3 end)
+        {
+            if (_held != null) _held.Bolt(end);
+        }
+
+        private void OnDestroy()
+        {
+            if (_weapons != null) _weapons.ShotLanded -= OnShotLanded;
         }
 
         private void LateUpdate()
@@ -92,20 +112,64 @@ namespace HullBreach.Player
             // strafing: turn the legs toward the way you're moving, up to 60 degrees
             float want = planar > 0.3f ? Mathf.Atan2(local.x, Mathf.Abs(local.z)) * Mathf.Rad2Deg * (backwards ? -1f : 1f) : 0f;
             _strafeYaw = Mathf.LerpAngle(_strafeYaw, Mathf.Clamp(want, -60f, 60f), 1f - Mathf.Exp(-dt * 8f));
-            // down: flat on its back on the deck, centred on the capsule so a crewmate looking at
-            // the body is looking at something they can revive
+            // down: the Down state falls onto its back and stays there, already centred on the
+            // capsule, so a crewmate looking at the body is looking at something they can revive.
+            // Only the strafe twist needs to unwind.
             bool down = _health != null && _health.Downed;
-            _downT = Mathf.MoveTowards(_downT, down ? 1f : 0f, dt * (down ? 2.2f : 1.5f));
-            float fall = Mathf.SmoothStep(0f, 1f, _downT);
-            _bodyRoot.localRotation = Quaternion.Euler(0f, _strafeYaw * (1f - fall), 0f) * Quaternion.Euler(-86f * fall, 0f, 9f * fall);
-            _bodyRoot.localPosition = new Vector3(0f, 0.13f * fall, 0.85f * fall);
+            if (_ragdoll != null && down != _ragdoll.Limp)
+            {
+                _ragdoll.SetLimp(down, down ? Shove() : default);
+                if (HasInputAuthority)
+                {
+                    // your own body is only a shadow until you're down: then the death cam wants to see it
+                    _body.SetMode(down ? CrewBody.Mode.Full : CrewBody.Mode.ShadowOnly);
+                }
+            }
+
+            _downT = Mathf.MoveTowards(_downT, down ? 1f : 0f, dt * 3f);
+            _bodyRoot.localRotation = Quaternion.Euler(0f, _strafeYaw * (1f - _downT), 0f);
+            _bodyRoot.localPosition = Vector3.zero;
 
             Animator a = _body.Animator;
             a.SetFloat("Speed", _speed);
             a.SetBool("Crouch", _controller != null && _controller.IsCrouching && !down);
+            a.SetBool("Downed", down);
+            a.SetBool("Fixing", _health != null && _health.Reviving && !down);
+            UpdateHit(a, dt, down);
             _body.AimPitch = _controller != null && !down ? _controller.AimPitch : 0f;
 
             UpdateHeld(dt);
+        }
+
+        /// <summary>Going down: thrown away from whatever did it, a bit up, and a bit to one side for flavour.</summary>
+        private Vector3 Shove()
+        {
+            Vector3 away = _health.HitFrom == Vector3.zero ? -transform.forward : transform.position - _health.HitFrom;
+            away.y = 0f;
+            away = away.sqrMagnitude > 1e-4f ? away.normalized : -transform.forward;
+            return away * 2.8f + Vector3.up * 1.6f + transform.right * Random.Range(-0.8f, 0.8f);
+        }
+
+        /// <summary>A flinch on the upper body layer for each hit landed, faded in and out by hand.</summary>
+        private void UpdateHit(Animator a, float dt, bool down)
+        {
+            if (_health == null) return;
+            if (_health.HitCount != _hits)
+            {
+                bool more = _health.HitCount > _hits;
+                _hits = _health.HitCount;
+                if (more && !down)
+                {
+                    // from above the shoulders snaps the head back, anything else folds the chest
+                    a.SetBool("HitHead", _health.HitFrom.y > transform.position.y + 1.45f);
+                    a.SetTrigger("Hit");
+                    _hitT = 0f;
+                }
+            }
+
+            _hitT += dt;
+            float w = _hitT < 0.06f ? _hitT / 0.06f : 1f - Mathf.SmoothStep(0f, 1f, (_hitT - 0.4f) / 0.35f);
+            a.SetLayerWeight(1, down ? 0f : Mathf.Clamp01(w));
         }
 
         private void UpdateHeld(float dt)

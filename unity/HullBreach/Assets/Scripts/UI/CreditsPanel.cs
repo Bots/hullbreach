@@ -29,18 +29,21 @@ namespace HullBreach.UI
             ("CREW", new[]
             {
                 new Entry("Microsoft Rocketbox", "Microsoft  //  github.com/microsoft/Microsoft-Rocketbox", "MIT  //  Copyright (c) Microsoft Corporation",
-                    "The crew (Construction_Male_03, Construction_Female_01, Police_Male_02, Military_Female_01) and their idle, walk, run and crouch clips."),
+                    "The crew (Construction_Male_03, Construction_Female_01, Police_Male_02, Military_Female_01) and their idle, walk and run clips."),
+                new Entry("Universal Animation Library", "Quaternius  //  quaternius.com", "CC0", "Crouching, falling down, kneeling to revive and hit flinches."),
             }),
             ("SHIP AND PROPS", new[]
             {
                 new Entry("Poly Haven", "polyhaven.com", "CC0", "Metal textures, lights, pipes, ducts, cables, crew belongings, tools and the items you carry."),
                 new Entry("ambientCG", "ambientcg.com", "CC0", "Metal walkway."),
+                new Entry("Pistol", "SINNIK  //  sketchfab.com/sinnik", "CC BY 4.0", "The laser pistol."),
+                new Entry("Sci-FI Sniper Rifle", "Matija Švaco  //  sketchfab.com/svacomatija", "CC BY 4.0", "The laser rifle, from a concept by Hakob Patrikya."),
                 new Entry("Space Kit", "Kenney  //  kenney.nl", "CC0", null),
                 new Entry("Modular Sci-Fi MegaKit", "Quaternius  //  quaternius.com", "CC0", null),
             }),
             ("SOUND", new[]
             {
-                new Entry("Interface Sounds, Sci-Fi Sounds", "Kenney  //  kenney.nl", "CC0", null),
+                new Entry("Interface Sounds, Sci-Fi Sounds", "Kenney  //  kenney.nl", "CC0", "Menu clicks, laser shots and the cell recharge."),
                 new Entry("OpenGameArt.org", "qubodup, BMacZero, yd, Spring Spring", "CC0", "Doors, lever, metal steps, alarm and the puzzle solve chime."),
             }),
             ("FONTS", new[]
@@ -48,6 +51,11 @@ namespace HullBreach.UI
                 new Entry("Oswald", "The Oswald Project Authors", "SIL Open Font License 1.1", null),
                 new Entry("Roboto Condensed", "Google", "Apache License 2.0", null),
                 new Entry("JetBrains Mono", "JetBrains", "SIL Open Font License 1.1", null),
+            }),
+            ("SPECIAL THANKS", new[]
+            {
+                new Entry("Everyone who said the hands looked fine", "You lied to us", "NO LICENSE NEEDED", "We fixed them anyway."),
+                new Entry("Botsone Industries", "Built to hold", "ALL RIGHTS RESERVED, ALLEGEDLY", "For leaving all this stuff lying around."),
             }),
         };
 

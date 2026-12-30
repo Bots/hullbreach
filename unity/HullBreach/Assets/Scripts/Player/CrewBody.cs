@@ -37,9 +37,11 @@ namespace HullBreach.Player
         private sealed class Arm
         {
             public Transform Upper, Lower, Hand;
+            public Transform Collar; // the clavicle, when the rig has one: first person slides this
+            public Vector3 CollarRest;
             public Vector3 Palm;
             public Quaternion Frame; // forward: wrist to knuckles, up: out of the palm
-            public Vector3 LowerRest, HandRest;
+            public Vector3 UpperRest, LowerRest, HandRest;
             public int[][] Fingers;  // index, middle, ring, little: the 3 "Stretched" muscles each
             public int[] Spread, Thumb;
             public int ThumbSpread;
@@ -52,6 +54,15 @@ namespace HullBreach.Player
         private Mode _mode = Mode.Full;
 
         public Transform Head => _head;
+
+        /// <summary>Diagnostics: where this body thinks a palm faces and its knuckles point, world space.</summary>
+        public (Vector3 palm, Vector3 knuckles) HandFrame(bool right)
+        {
+            Arm arm = right ? _right : _left;
+            if (arm == null) return (Vector3.zero, Vector3.zero);
+            Quaternion q = arm.Hand.rotation * arm.Frame;
+            return (q * Vector3.up, q * Vector3.forward);
+        }
         public Transform RightShoulder => _right?.Upper;
 
         private void Awake() => Init();
@@ -88,6 +99,7 @@ namespace HullBreach.Player
                 Upper = Bone(right ? HumanBodyBones.RightUpperArm : HumanBodyBones.LeftUpperArm),
                 Lower = Bone(right ? HumanBodyBones.RightLowerArm : HumanBodyBones.LeftLowerArm),
                 Hand = Bone(right ? HumanBodyBones.RightHand : HumanBodyBones.LeftHand),
+                Collar = Bone(right ? HumanBodyBones.RightShoulder : HumanBodyBones.LeftShoulder),
             };
             Transform index = Bone(right ? HumanBodyBones.RightIndexProximal : HumanBodyBones.LeftIndexProximal);
             Transform middle = Bone(right ? HumanBodyBones.RightMiddleProximal : HumanBodyBones.LeftMiddleProximal);
@@ -104,6 +116,8 @@ namespace HullBreach.Player
             arm.Frame = Quaternion.LookRotation(knuckles, palmOut);
             float len = h.InverseTransformPoint(middle.position).magnitude;
             arm.Palm = knuckles * len * 0.62f + palmOut * len * 0.16f;
+            if (arm.Collar != null) arm.CollarRest = arm.Collar.localPosition;
+            arm.UpperRest = arm.Upper.localPosition;
             arm.LowerRest = arm.Lower.localPosition;
             arm.HandRest = arm.Hand.localPosition;
 
@@ -205,7 +219,13 @@ namespace HullBreach.Player
             }
         }
 
-        private void LateUpdate() => Solve();
+        /// <summary>Set while the body is a ragdoll (and getting back up): the IK and finger poses keep off it.</summary>
+        public bool Frozen { get; set; }
+
+        private void LateUpdate()
+        {
+            if (!Frozen) Solve();
+        }
 
         /// <summary>Lean and hand IK on top of the animated pose. Public so editor tools can pose a body outside Play Mode.</summary>
         public void Solve()
@@ -230,6 +250,7 @@ namespace HullBreach.Player
 
             GripPose g = Pose;
             ReachShort = float.MinValue;
+            SlideWanted = 0f;
             if (HandWeight > 0.001f && g != null)
             {
                 if (g.Right.On) Reach(_right, g.Right, transform.right);
@@ -283,6 +304,9 @@ namespace HullBreach.Player
         /// <summary>How far the last solve's hands fell short of their grips, metres (0 or less: reached). Diagnostics.</summary>
         public float ReachShort { get; private set; }
 
+        /// <summary>First person: how far the last solve wanted to slide a shoulder, metres. Diagnostics.</summary>
+        public float SlideWanted { get; private set; }
+
         private void Reach(Arm arm, HandGrip grip, Vector3 outward)
         {
             if (arm == null) return;
@@ -295,9 +319,35 @@ namespace HullBreach.Player
             Vector3 handPos = palm - handRot * Vector3.Scale(arm.Palm, arm.Hand.lossyScale);
 
             Transform upper = arm.Upper, lower = arm.Lower, hand = arm.Hand;
+            if (arm.Collar != null) arm.Collar.localPosition = arm.CollarRest;
+            upper.localPosition = arm.UpperRest;
             lower.localPosition = arm.LowerRest;
             hand.localPosition = arm.HandRest;
             Vector3 target = Vector3.Lerp(hand.position, handPos, w);
+
+            // First person: the arms are never seen whole, so slide the shoulder (up to a limit) to
+            // where the upper arm can put the elbow straight back along the hand. Then the forearm
+            // runs on from the knuckles and the wrist stays near its resting angle, instead of
+            // folding over and dragging the cuff across the hand.
+            Vector3 elbowWant = Vector3.zero;
+            bool elbowPlaced = false;
+            if (_mode == Mode.Arms)
+            {
+                float fore = (hand.position - lower.position).magnitude, up = (lower.position - upper.position).magnitude;
+                // straight back along the hand, but give the wrist a little room so the forearm leans
+                // toward where the shoulder is (a real grip has the wrist bent 20-30 degrees)
+                Vector3 shoulder = upper.position;
+                Vector3 run = Vector3.RotateTowards(f.normalized, (target - shoulder).normalized, WristGive * Mathf.Deg2Rad, 0f);
+                elbowWant = target - run * fore;
+                Vector3 slideTo = elbowWant + (shoulder - elbowWant).normalized * up;
+                // slide the collarbone, not the upper arm on its own, so the shoulder skin travels
+                // with the arm instead of stretching (the first-person mesh has no torso to tear)
+                Transform slider = arm.Collar != null ? arm.Collar : upper;
+                slider.position += Vector3.ClampMagnitude(slideTo - shoulder, MaxShoulderSlide * w);
+                elbowPlaced = w > 0.999f && (slideTo - shoulder).magnitude <= MaxShoulderSlide;
+                SlideWanted = Mathf.Max(SlideWanted, (slideTo - shoulder).magnitude);
+            }
+
             float a = (lower.position - upper.position).magnitude;
             float b = (hand.position - lower.position).magnitude;
             Vector3 toT = target - upper.position;
@@ -316,9 +366,28 @@ namespace HullBreach.Player
             Vector3 e = grip.Elbow == Vector3.zero ? new Vector3(0.55f, -0.8f, -0.2f) : grip.Elbow;
             Vector3 hint = outward * e.x + transform.up * e.y + transform.forward * e.z;
             Vector3 bend = Vector3.ProjectOnPlane(hint, dir).normalized;
+
+            // A wrist that stays near straight: the elbow goes where the forearm would be if it ran
+            // on behind the hand (back along wrist-to-knuckles), so the hand doesn't fold over at the
+            // wrist and drag the cuff across it. The fixed hint only settles which way round.
+            Vector3 behind = Vector3.ProjectOnPlane((_mode == Mode.Arms ? elbowWant : target - f.normalized * b) - upper.position, dir);
+            if (behind.sqrMagnitude > 1e-6f)
+            {
+                Vector3 straight = behind.normalized;
+                if (_mode == Mode.Arms)
+                {
+                    bend = straight; // first person: no real shoulder to argue with
+                }
+                else if (Vector3.Dot(straight, bend) > -0.3f)
+                {
+                    bend = (straight * StraightWrist + bend * (1f - StraightWrist)).normalized;
+                }
+            }
+
             float cosA = Mathf.Clamp((a * a + c * c - b * b) / (2f * a * c), -1f, 1f);
             float sinA = Mathf.Sqrt(1f - cosA * cosA);
-            Vector3 elbow = upper.position + (dir * cosA + bend * sinA) * a;
+            // first person with the shoulder slid into place, the elbow goes exactly behind the hand
+            Vector3 elbow = elbowPlaced ? elbowWant : upper.position + (dir * cosA + bend * sinA) * a;
 
             upper.rotation = Quaternion.FromToRotation(lower.position - upper.position, elbow - upper.position) * upper.rotation;
             lower.rotation = Quaternion.FromToRotation(hand.position - lower.position, target - lower.position) * lower.rotation;
@@ -329,6 +398,15 @@ namespace HullBreach.Player
             lower.rotation = Quaternion.AngleAxis(roll * 0.65f, axis) * lower.rotation;
             hand.rotation = want;
         }
+
+        /// <summary>How much the elbow follows the hand (straight wrist) rather than the grip's fixed elbow hint.</summary>
+        public static float StraightWrist = 0.75f;
+
+        /// <summary>First person: how far a shoulder may slide to keep its wrist straight, metres.</summary>
+        public static float MaxShoulderSlide = 0.2f;
+
+        /// <summary>First person: how far the wrist may bend toward the shoulder, degrees.</summary>
+        public static float WristGive = 35f;
 
         /// <summary>How far a rotation turns about an axis (the twist of a swing-twist split), in degrees.</summary>
         private static float Twist(Quaternion q, Vector3 axis)
